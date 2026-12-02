@@ -1,0 +1,30 @@
+host: 0.0.0.0
+port: 8080
+mode: release
+
+jwt:
+  access_ttl: 15m
+
+database:
+  host: mysql
+  port: 3306
+  user: dreamreel
+  name: dreamreel
+
+redis:
+  addr: redis:6379
+
+recommendation:
+  require_shared_sessions: true
+  vector_cache:
+    enabled: true
+    l1_max_entries: 10000
+
+rabbitmq:
+  url: amqp://dreamreel@rabbitmq:5672/
+
+log:
+  level: info
+  filename: /tmp/dreamreel.log
+  max_size: 20
+  max_backups: 2

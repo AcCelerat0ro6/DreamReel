@@ -1,0 +1,7 @@
+**
+!apps/api/go.mod
+!apps/api/go.sum
+!apps/api/cmd/dreamreel/*.go
+!apps/api/cmd/worker/*.go
+!apps/api/internal/**
+!apps/api/configs/docker.yaml

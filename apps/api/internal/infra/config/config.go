@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -27,6 +28,24 @@ func LoadConfig(path string) (*Config, error) {
 	cfg := &Config{}
 	if err := yaml.Unmarshal(content, cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config %q: %w", path, err)
+	}
+
+	if password, ok := os.LookupEnv("DREAMREEL_DB_PASSWORD"); ok {
+		cfg.Database.Password = password
+	}
+	if secret, ok := os.LookupEnv("DREAMREEL_JWT_SECRET"); ok {
+		cfg.JWT.Secret = secret
+	}
+	if token, ok := os.LookupEnv("DREAMREEL_INTERNAL_TOKEN"); ok {
+		cfg.Internal.Token = token
+	}
+	if password, ok := os.LookupEnv("DREAMREEL_RABBITMQ_PASSWORD"); ok {
+		endpoint, err := url.Parse(cfg.RabbitMQ.URL)
+		if err != nil || endpoint.User.Username() == "" {
+			return nil, fmt.Errorf("config %q needs a valid rabbitmq.url with a username for DREAMREEL_RABBITMQ_PASSWORD", path)
+		}
+		endpoint.User = url.UserPassword(endpoint.User.Username(), password)
+		cfg.RabbitMQ.URL = endpoint.String()
 	}
 
 	return cfg, nil
