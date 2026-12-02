@@ -10,6 +10,7 @@ import (
 	infraplayback "DreamReel/internal/infra/persistence/playback"
 	infrarecommendation "DreamReel/internal/infra/persistence/recommendation"
 	infrarelation "DreamReel/internal/infra/persistence/relation"
+	"DreamReel/internal/infra/persistence/vectoroutbox"
 	infravideo "DreamReel/internal/infra/persistence/video"
 	"errors"
 	"time"
@@ -35,6 +36,7 @@ func autoMigrateModels(db *gorm.DB) error {
 		err = db.AutoMigrate(
 			&infraaccount.UserModel{},
 			&infraembedding.VideoEmbeddingModel{},
+			&vectoroutbox.Event{},
 			&infravideo.VideoModel{},
 			&infravideo.VideoStatModel{},
 			&infrafeed.InboxModel{},

@@ -18,6 +18,12 @@ database:
   conn_max_lifetime: "1h" 
   conn_max_idle_time: "5m"
 
+recommendation:
+  require_shared_sessions: true
+  vector_cache:
+    enabled: true
+    l1_max_entries: 10000
+
 redis:
   addr: "localhost:6379"
   password: "Accelerator0611!"

@@ -84,9 +84,10 @@ func (r *Repository) LoadVideoVectors(ctx context.Context, videoIDs []int64) (ma
 
 	var models []videoVectorModel
 	err := r.db.WithContext(ctx).
-		Table("video_embedding").
-		Select("video_id, embedding_json").
-		Where("video_id IN ? AND model = ?", videoIDs, domainembedding.HashNgramModel).
+		Table("video_embedding AS ve").
+		Select("ve.video_id, ve.embedding_json").
+		Joins("JOIN video AS v ON v.id = ve.video_id AND v.status = ?", domainvideo.StatusPublished).
+		Where("ve.video_id IN ? AND ve.model = ?", videoIDs, domainembedding.HashNgramModel).
 		Scan(&models).
 		Error
 	if err != nil {

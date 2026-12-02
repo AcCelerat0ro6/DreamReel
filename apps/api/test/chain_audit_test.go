@@ -18,6 +18,7 @@ import (
 	ai "DreamReel/internal/application/interaction"
 	ar "DreamReel/internal/application/recommendation"
 	av "DreamReel/internal/application/video"
+	embedding "DreamReel/internal/domain/embedding"
 	df "DreamReel/internal/domain/feed"
 	"DreamReel/internal/infra/cache"
 	"DreamReel/internal/infra/config"
@@ -26,7 +27,9 @@ import (
 	iff "DreamReel/internal/infra/persistence/feed"
 	ii "DreamReel/internal/infra/persistence/interaction"
 	ir "DreamReel/internal/infra/persistence/recommendation"
+	"DreamReel/internal/infra/persistence/vectoroutbox"
 	iv "DreamReel/internal/infra/persistence/video"
+	"DreamReel/internal/infra/vectorcache"
 	"DreamReel/internal/interfaces/http/middleware"
 	"DreamReel/internal/interfaces/http/router"
 	upload "DreamReel/internal/interfaces/http/upload"
@@ -164,7 +167,7 @@ func TestAuditLiveChains(t *testing.T) {
 	g.Use(gin.Recovery())
 	cfg.JWT.Secret = "audit-jwt-" + suffix
 	cfg.Internal.Token = "audit-internal-" + suffix
-	if err := router.Register(g, cfg, db, rdb, broker); err != nil {
+	if err := router.RegisterContext(ctx, g, cfg, db, rdb, broker); err != nil {
 		t.Fatalf("production router/migration: %v", err)
 	}
 	gd, err := gorm.Open(gm.New(gm.Config{Conn: db}), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -400,7 +403,11 @@ func TestAuditLiveChains(t *testing.T) {
 		}
 	})
 	t.Run("13_recommendation_pages_beyond_initial_pool", func(t *testing.T) {
-		checkLiveRecommendationSession(t, g, gd, rdb, author, atok, cfg.Internal.Token)
+		replica := gin.New()
+		if err := router.RegisterContext(t.Context(), replica, cfg, db, rdb, broker); err != nil {
+			t.Fatal(err)
+		}
+		checkLiveRecommendationSession(t, g, replica, gd, rdb, author, atok, cfg.Internal.Token)
 	})
 	t.Run("14_out_of_order_action_events_keep_latest_state", func(t *testing.T) {
 		r, e := av.New(iv.New(gd)).CreatePublished(ctx, author, "order audit", "audit", "/a.mp4", "/a.png", nil, nil, nil, nil, "")
@@ -422,5 +429,62 @@ func TestAuditLiveChains(t *testing.T) {
 		if status != 2 {
 			t.Errorf("older event overwrites newer unlike: status=%d", status)
 		}
+	})
+	t.Run("15_vector_cache_invalidation", func(t *testing.T) {
+		ctx := t.Context()
+		created, err := av.New(iv.New(gd)).CreatePublished(ctx, author, "cache test", "", "/v.mp4", "/v.png", nil, nil, nil, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := created.Video.ID
+		key := fmt.Sprintf("rec:vec:v1:%s:%d:f64le", embedding.HashNgramModel, id)
+		reader := ir.New(gd)
+		a, b := vectorcache.New(rdb, reader, 32), vectorcache.New(rdb, reader, 32)
+		vectorcache.Start(ctx, gd, rdb, a, cfg.RabbitMQ)
+		vectorcache.Start(ctx, gd, rdb, b, cfg.RabbitMQ)
+		// Simulate the worker exiting just after commit: no fast-path callback.
+		writer := ie.New(gd)
+		save := func(value float64) {
+			v := make([]float64, embedding.HashNgramDimension)
+			v[0] = value
+			raw, _ := json.Marshal(v)
+			err := writer.SaveVideoEmbedding(ctx, embedding.NewVideoEmbedding(id, embedding.HashNgramModel, v, "test", string(raw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wait(t, "outbox confirmation", func() bool {
+				var n int64
+				return gd.Model(&vectoroutbox.Event{}).Where("video_id = ?", id).Count(&n).Error == nil && n == 0
+			})
+		}
+		read := func(c *vectorcache.Cache, want float64) bool {
+			values, err := c.LoadVideoVectors(ctx, []int64{id})
+			return err == nil && len(values[id]) == embedding.HashNgramDimension && values[id][0] == want
+		}
+		save(1)
+		wait(t, "both local caches warm", func() bool {
+			if !read(a, 1) || !read(b, 1) {
+				return false
+			}
+			if rdb.Del(ctx, key).Err() != nil {
+				return false
+			}
+			return read(a, 1) && read(b, 1) && rdb.Exists(ctx, key).Val() == 0
+		})
+		save(2)
+		wait(t, "both local caches invalidated after upsert", func() bool { return read(a, 2) && read(b, 2) })
+		path := fmt.Sprintf("/api/videos/%d", id)
+		request(t, "DELETE", path, vtok, nil, 403)
+		request(t, "DELETE", path, atok, nil, 204)
+		request(t, "DELETE", path, atok, nil, 204)
+		wait(t, "deleted vector no longer cacheable", func() bool {
+			for _, c := range []*vectorcache.Cache{a, b} {
+				rows, err := c.LoadVideoVectors(ctx, []int64{id})
+				if err != nil || rows[id] != nil {
+					return false
+				}
+			}
+			return rdb.Exists(ctx, key).Val() == 0
+		})
 	})
 }

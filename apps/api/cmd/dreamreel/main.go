@@ -101,7 +101,7 @@ func run() error {
 	// 初始化gin引擎
 	g := httpgin.Init(cfg.Mode)
 
-	if err := router.Register(g, cfg, db, rdb, rabbitMQ); err != nil {
+	if err := router.RegisterContext(ctx, g, cfg, db, rdb, rabbitMQ); err != nil {
 		return fmt.Errorf("注册路由失败: %w", err)
 	}
 	zap.L().Info("路由注册成功")

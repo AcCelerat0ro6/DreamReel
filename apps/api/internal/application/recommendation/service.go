@@ -95,15 +95,19 @@ func (s *Service) rankCandidates(ctx context.Context, session SessionState, pool
 		return []*domainrecommendation.Candidate{}, nil
 	}
 
-	videoIDs := make([]int64, 0, len(pool))
-	for _, candidate := range pool {
-		if candidate != nil && candidate.VideoID > 0 {
-			videoIDs = append(videoIDs, candidate.VideoID)
+	var vectors map[int64][]float64
+	if len(session.UserVector) > 0 {
+		videoIDs := make([]int64, 0, len(pool))
+		for _, candidate := range pool {
+			if candidate != nil && candidate.VideoID > 0 {
+				videoIDs = append(videoIDs, candidate.VideoID)
+			}
 		}
-	}
-	vectors, err := s.repo.LoadVideoVectors(ctx, videoIDs)
-	if err != nil {
-		return nil, err
+		var err error
+		vectors, err = s.vectors.LoadVideoVectors(ctx, videoIDs)
+		if err != nil {
+			return nil, err
+		}
 	}
 	ranked := make([]*domainrecommendation.Candidate, 0, len(pool))
 	for _, candidate := range pool {

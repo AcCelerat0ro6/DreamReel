@@ -35,6 +35,12 @@ var (
 		[]string{"method", "route", "status"},
 	)
 
+	RecommendationRefillDuration = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Namespace: namespace, Name: "recommendation_refill_seconds",
+		Help:    "Recommendation refill latency including recall, vector loading, ranking and session append.",
+		Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2.5},
+	})
+
 	FeedRequestsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
@@ -153,6 +159,7 @@ func init() {
 	prometheus.MustRegister(
 		HTTPRequestsTotal,
 		HTTPRequestDuration,
+		RecommendationRefillDuration,
 		FeedRequestsTotal,
 		FeedRequestDuration,
 		FeedItemsTotal,

@@ -16,6 +16,7 @@ import (
 	infrainteraction "DreamReel/internal/infra/persistence/interaction"
 	"DreamReel/internal/infra/persistence/migration"
 	infrarecommendation "DreamReel/internal/infra/persistence/recommendation"
+	"DreamReel/internal/infra/vectorcache"
 
 	"context"
 	"database/sql"
@@ -101,6 +102,7 @@ func run() error {
 
 func startWorkers(ctx context.Context, cfg *config.Config, gormDB *gorm.DB, rabbitMQ *mq.RabbitMQ) error {
 	redisClient := cache.NewRedisClient(cfg.Redis)
+	context.AfterFunc(ctx, func() { _ = redisClient.Close() })
 	feedCache := cache.NewFeedCache(redisClient)
 	interactionRepo := infrainteraction.New(gormDB)
 	actionWorker := applicationinteraction.NewActionWorker(interactionRepo, rabbitMQ)
@@ -116,6 +118,9 @@ func startWorkers(ctx context.Context, cfg *config.Config, gormDB *gorm.DB, rabb
 	}
 
 	embeddingRepo := infraembedding.New(gormDB)
+	if cfg.Redis.Addr != "" {
+		embeddingRepo.AfterVectorChange = vectorcache.Start(ctx, gormDB, redisClient, nil, cfg.RabbitMQ)
+	}
 	embeddingService := applicationembedding.New(embeddingRepo, nil)
 	embeddingWorker := applicationembedding.NewVideoEmbeddingWorker(embeddingService, rabbitMQ)
 	if err := embeddingWorker.Start(ctx); err != nil {

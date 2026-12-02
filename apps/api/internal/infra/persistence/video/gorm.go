@@ -1,7 +1,9 @@
 package infravideo
 
 import (
+	domainembedding "DreamReel/internal/domain/embedding"
 	domainvideo "DreamReel/internal/domain/video"
+	"DreamReel/internal/infra/persistence/vectoroutbox"
 	"context"
 	"errors"
 
@@ -10,7 +12,8 @@ import (
 )
 
 type Repository struct {
-	db *gorm.DB
+	db                *gorm.DB
+	AfterVectorChange vectoroutbox.AfterCommit
 }
 
 // New 创建视频仓储实现。
@@ -126,17 +129,30 @@ func (r *Repository) FindByIDAnyStatus(ctx context.Context, id int64) (*domainvi
 }
 
 func (r *Repository) UpdateStatus(ctx context.Context, video *domainvideo.Video) error {
-	result := r.db.WithContext(ctx).
-		Model(&VideoModel{}).
-		Where("id = ?", video.ID).
-		Update("status", video.Status)
-	if err := result.Error; err != nil {
+	var event vectoroutbox.Event
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&VideoModel{}).Where("id = ? AND status <> ?", video.ID, video.Status).Update("status", video.Status)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			var count int64
+			if err := tx.Model(&VideoModel{}).Where("id = ?", video.ID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count == 0 {
+				return domainvideo.ErrVideoNotFound
+			}
+			return nil
+		}
+		var err error
+		event, err = vectoroutbox.Record(tx, video.ID, domainembedding.HashNgramModel, "visibility_changed")
 		return err
+	})
+	if err == nil && event.ID != 0 && r.AfterVectorChange != nil {
+		r.AfterVectorChange(ctx, event)
 	}
-	if result.RowsAffected == 0 {
-		return domainvideo.ErrVideoNotFound
-	}
-	return nil
+	return err
 }
 
 func (r *Repository) FindByID(ctx context.Context, id int64) (*domainvideo.Video, error) {

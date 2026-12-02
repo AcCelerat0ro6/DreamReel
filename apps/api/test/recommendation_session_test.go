@@ -25,6 +25,13 @@ type failingRecallRepo struct {
 	fail bool
 }
 
+type forbiddenVectorRead struct{ t *testing.T }
+
+func (r forbiddenVectorRead) LoadVideoVectors(context.Context, []int64) (map[int64][]float64, error) {
+	r.t.Fatal("profile-free refill performed vector I/O")
+	return nil, nil
+}
+
 func (r *failingRecallRepo) ListCandidatePool(ctx context.Context, userID int64, excludeIDs []int64, limit int) ([]*domain.Candidate, error) {
 	if r.fail {
 		return nil, errors.New("recall unavailable")
@@ -38,7 +45,7 @@ func TestRecommendationRefillRetry(t *testing.T) {
 	for i := 0; i < 251; i++ {
 		repo.videoRepo.seedVideo(1, "分页测试", time.Now(), domainvideo.StatusPublished, 0, 0, 0)
 	}
-	svc := app.New(repo)
+	svc := app.New(repo, app.WithVideoVectorReader(forbiddenVectorRead{t}))
 	ctx := context.Background()
 	req := app.CandidateRequest{UserID: 1, Scene: "recommend", Limit: 100}
 	first, err := svc.Recommend(ctx, req)
@@ -73,7 +80,7 @@ func TestRecommendationRefillRetry(t *testing.T) {
 }
 
 // checkLiveRecommendationSession 通过生产路由跨越两次补池，校验 Redis 提交、下架过滤和过期响应。
-func checkLiveRecommendationSession(t *testing.T, engine http.Handler, db *gorm.DB, rdb *redis.Client, author int64, token, internalToken string) {
+func checkLiveRecommendationSession(t *testing.T, engine, replica http.Handler, db *gorm.DB, rdb *redis.Client, author int64, token, internalToken string) {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now()
@@ -91,7 +98,11 @@ func checkLiveRecommendationSession(t *testing.T, engine http.Handler, db *gorm.
 
 	headers := map[string]string{"X-Internal-Token": internalToken}
 	query := func(userID int64, scene, cursor string) *httptest.ResponseRecorder {
-		return doJSONRequest(t, engine, http.MethodPost, "/internal/recommendation-candidates", map[string]any{"user_id": userID, "scene": scene, "limit": 100, "cursor": cursor}, headers)
+		target := engine
+		if cursor != "" {
+			target = replica
+		}
+		return doJSONRequest(t, target, http.MethodPost, "/internal/recommendation-candidates", map[string]any{"user_id": userID, "scene": scene, "limit": 100, "cursor": cursor}, headers)
 	}
 	type page struct {
 		Candidates []struct {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	domainrecommendation "DreamReel/internal/domain/recommendation"
+	"DreamReel/internal/infra/metrics"
 )
 
 const (
@@ -92,6 +93,8 @@ func (s *Service) startSession(ctx context.Context, req *domainrecommendation.Ca
 // refill 进行补充候选池操作， 从数据库中取出最近窗口时期内未被曝光的候选视频
 // 当会话初始化（首次进入）或队列中剩余未看视频低于阈值（小于 30 条）时，refill 会被触发，从数据库中预取下一批（200 条）候选视频，完成精排打分、作者打散，并追加到会话队列中。
 func (s *Service) refill(ctx context.Context, id string, state SessionState) (bool, error) {
+	started := time.Now()
+	defer func() { metrics.RecommendationRefillDuration.Observe(time.Since(started).Seconds()) }()
 	var excluded []int64
 	if state.Count > 0 {
 		var err error

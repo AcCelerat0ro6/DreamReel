@@ -2,6 +2,7 @@ package infraembedding
 
 import (
 	domainembedding "DreamReel/internal/domain/embedding"
+	"DreamReel/internal/infra/persistence/vectoroutbox"
 	"context"
 	"errors"
 
@@ -10,7 +11,8 @@ import (
 )
 
 type Repository struct {
-	db *gorm.DB
+	db                *gorm.DB
+	AfterVectorChange vectoroutbox.AfterCommit
 }
 
 func New(db *gorm.DB) *Repository {
@@ -26,18 +28,30 @@ func (r *Repository) SaveVideoEmbedding(ctx context.Context, embedding *domainem
 		EmbeddingJSON: embedding.EmbeddingJSON,
 		TextHash:      embedding.TextHash,
 	}
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{
-			{Name: "video_id"},
-			{Name: "model"},
-		},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"dimension",
-			"embedding_json",
-			"text_hash",
-			"updated_at",
-		}),
-	}).Create(&model).Error
+	var event vectoroutbox.Event
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{
+				{Name: "video_id"},
+				{Name: "model"},
+			},
+			DoUpdates: clause.AssignmentColumns([]string{
+				"dimension",
+				"embedding_json",
+				"text_hash",
+				"updated_at",
+			}),
+		}).Create(&model).Error; err != nil {
+			return err
+		}
+		var err error
+		event, err = vectoroutbox.Record(tx, model.VideoID, model.Model, "embedding_changed")
+		return err
+	})
+	if err == nil && r.AfterVectorChange != nil {
+		r.AfterVectorChange(ctx, event)
+	}
+	return err
 }
 
 // FindVideoEmbedding 按 video_id + model 查询视频向量。

@@ -315,7 +315,7 @@ func serve(cfg *config.Config, f fixture, variant string, port int) error {
 		c.JSON(200, gin.H{"tokens": tokens, "internal_token": cfg.Internal.Token, "variant": variant, "videos": f.Videos, "gomaxprocs": runtime.GOMAXPROCS(0)})
 	})
 	g.POST("/__bench/clear", func(c *gin.Context) {
-		for _, pattern := range []string{"rec:session:*", "video:*", "feed:*"} {
+		for _, pattern := range []string{"rec:session:*", "rec:vec:v1:*", "video:*", "feed:*"} {
 			keys, err := rdb.Keys(c.Request.Context(), pattern).Result()
 			if err != nil {
 				c.AbortWithStatus(500)
@@ -379,7 +379,7 @@ func cleanup(cfg *config.Config, f fixture) error {
 			return err
 		}
 		for _, key := range keys {
-			if !strings.HasPrefix(key, "rec:session:") && !strings.HasPrefix(key, "feed:") && !strings.HasPrefix(key, "video:") && key != "dreamreel:k6:reservation" {
+			if !strings.HasPrefix(key, "rec:session:") && !strings.HasPrefix(key, "rec:vec:v1:") && !strings.HasPrefix(key, "feed:") && !strings.HasPrefix(key, "video:") && key != "dreamreel:k6:reservation" {
 				return fmt.Errorf("Redis 含非测试键 %q", key)
 			}
 		}

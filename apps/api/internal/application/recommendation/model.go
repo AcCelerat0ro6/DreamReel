@@ -2,6 +2,7 @@ package applicationrecommendation
 
 import (
 	domainrecommendation "DreamReel/internal/domain/recommendation"
+	"context"
 	"errors"
 	"time"
 )
@@ -16,15 +17,25 @@ var (
 
 type Service struct {
 	repo     domainrecommendation.Repository
+	vectors  VideoVectorReader
 	sessions SessionStore
 	now      func() time.Time
 }
 
 type Option func(*Service)
 
+type VideoVectorReader interface {
+	LoadVideoVectors(context.Context, []int64) (map[int64][]float64, error)
+}
+
+func WithVideoVectorReader(reader VideoVectorReader) Option {
+	return func(s *Service) { s.vectors = reader }
+}
+
 func New(repo domainrecommendation.Repository, options ...Option) *Service {
 	service := &Service{
 		repo:     repo,
+		vectors:  repo,
 		sessions: newMemorySessionStore(),
 		now:      func() time.Time { return time.Now().UTC().Truncate(time.Minute) },
 	}

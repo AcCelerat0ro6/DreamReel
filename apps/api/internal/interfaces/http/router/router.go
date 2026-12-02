@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 
 	applicationaccount "DreamReel/internal/application/account"
@@ -20,6 +21,8 @@ import (
 	infrafeed "DreamReel/internal/infra/persistence/feed"
 	inframessage "DreamReel/internal/infra/persistence/message"
 	infraplayback "DreamReel/internal/infra/persistence/playback"
+	infraredis "DreamReel/internal/infra/redis"
+	"DreamReel/internal/infra/vectorcache"
 
 	"DreamReel/internal/infra/persistence/migration"
 	infravideo "DreamReel/internal/infra/persistence/video"
@@ -55,8 +58,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// Register 注册路由
+// Register keeps the process-lifetime entry point used by standalone harnesses.
 func Register(g *gin.Engine, cfg *config.Config, db *sql.DB, rdb *redis.Client, rabbitMQ *mq.RabbitMQ) error {
+	return RegisterContext(context.Background(), g, cfg, db, rdb, rabbitMQ)
+}
+
+// RegisterContext stops the invalidation relay and subscription with the server.
+func RegisterContext(ctx context.Context, g *gin.Engine, cfg *config.Config, db *sql.DB, rdb *redis.Client, rabbitMQ *mq.RabbitMQ) error {
 	// ============================================================
 	// 1. 基础设施：数据库、JWT、Redis、RabbitMQ
 	// ============================================================
@@ -76,10 +84,20 @@ func Register(g *gin.Engine, cfg *config.Config, db *sql.DB, rdb *redis.Client, 
 
 	// 1.3 Redis 初始化：优先复用入口层注入的 rdb；若未注入但配置了地址，则按配置创建客户端。
 	var feedCache *cache.FeedCache
+	if (cfg.Recommendation.RequireSharedSessions || cfg.Recommendation.VectorCache.Enabled) && rdb == nil {
+		if cfg.Redis.Addr == "" {
+			return errors.New("shared recommendation sessions and the vector cache require a Redis address")
+		}
+		// The client reconnects on subsequent commands. Keep shared cursors even
+		// when the initial ping failed; readiness reflects connectivity.
+		rdb = infraredis.NewClient(cfg.Redis)
+		context.AfterFunc(ctx, func() { _ = rdb.Close() })
+	}
 	if rdb != nil {
 		feedCache = cache.NewFeedCache(rdb)
 	} else if cfg.Redis.Addr != "" {
 		redisClient := cache.NewRedisClient(cfg.Redis)
+		context.AfterFunc(ctx, func() { _ = redisClient.Close() })
 		feedCache = cache.NewFeedCache(redisClient)
 	}
 
@@ -125,6 +143,12 @@ func Register(g *gin.Engine, cfg *config.Config, db *sql.DB, rdb *redis.Client, 
 	var recommendationOptions []applicationrecommendation.Option
 	if rdb != nil {
 		recommendationOptions = append(recommendationOptions, applicationrecommendation.WithSessionStore(cache.NewRecommendationSessionStore(rdb)))
+		var vectors *vectorcache.Cache
+		if cfg.Recommendation.VectorCache.Enabled {
+			vectors = vectorcache.New(rdb, recommendationRepo, cfg.Recommendation.VectorCache.L1MaxEntries)
+			recommendationOptions = append(recommendationOptions, applicationrecommendation.WithVideoVectorReader(vectors))
+		}
+		videoRepo.AfterVectorChange = vectorcache.Start(ctx, gormDB, rdb, vectors, cfg.RabbitMQ)
 	}
 	recommendationService := applicationrecommendation.New(recommendationRepo, recommendationOptions...)
 	recommendationHandler := interfaceshttprecommendation.New(recommendationService)

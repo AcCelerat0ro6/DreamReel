@@ -20,19 +20,7 @@ const (
 
 // NewRedisClient 创建 Redis 客户端
 func NewRedisClient(ctx context.Context, rediscfg config.RedisConfig) (*redis.Client, error) {
-	rdb := redis.NewClient(&redis.Options{
-		Addr:         rediscfg.Addr,
-		Password:     rediscfg.Password,
-		DB:           rediscfg.DB,
-		PoolSize:     config.PositiveInt(rediscfg.PoolSize, defaultPoolSize),
-		MinIdleConns: config.PositiveInt(rediscfg.MinIdleConns, defaultMinIdleConns),
-		DialTimeout:  config.ParseDuration(rediscfg.DialTimeout, defaultDialTimeout),
-		ReadTimeout:  config.ParseDuration(rediscfg.ReadTimeout, defaultReadTimeout),
-		WriteTimeout: config.ParseDuration(rediscfg.WriteTimeout, defaultWriteTimeout),
-		PoolTimeout:  config.ParseDuration(rediscfg.PoolTimeout, defaultPoolTimeout),
-	})
-
-	// 执行Ping操作
+	rdb := NewClient(rediscfg)
 	pingTimeout := config.ParseDuration(rediscfg.DialTimeout, defaultDialTimeout) +
 		config.ParseDuration(rediscfg.ReadTimeout, defaultReadTimeout)
 	pingCtx, cancelPing := context.WithTimeout(ctx, pingTimeout)
@@ -42,4 +30,22 @@ func NewRedisClient(ctx context.Context, rediscfg config.RedisConfig) (*redis.Cl
 		return nil, err
 	}
 	return rdb, nil
+}
+
+// NewClient preserves the configured pool and IO budgets when Redis becomes
+// available after startup. Commands will establish the first connection.
+func NewClient(rediscfg config.RedisConfig) *redis.Client {
+	return redis.NewClient(&redis.Options{
+		ContextTimeoutEnabled: true,
+		Addr:                  rediscfg.Addr,
+		Password:              rediscfg.Password,
+		DB:                    rediscfg.DB,
+		PoolSize:              config.PositiveInt(rediscfg.PoolSize, defaultPoolSize),
+		MinIdleConns:          config.PositiveInt(rediscfg.MinIdleConns, defaultMinIdleConns),
+		DialTimeout:           config.ParseDuration(rediscfg.DialTimeout, defaultDialTimeout),
+		ReadTimeout:           config.ParseDuration(rediscfg.ReadTimeout, defaultReadTimeout),
+		WriteTimeout:          config.ParseDuration(rediscfg.WriteTimeout, defaultWriteTimeout),
+		PoolTimeout:           config.ParseDuration(rediscfg.PoolTimeout, defaultPoolTimeout),
+	})
+
 }
